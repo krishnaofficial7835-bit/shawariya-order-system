@@ -393,7 +393,7 @@
 
   <script type="module">
     import { initializeApp } from "https://www.gstatic.com/firebasejs/11.0.1/firebase-app.js";
-    import { getAuth, signInWithEmailAndPassword, signOut, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.0.1/firebase-auth.js";
+    import { getAuth, setPersistence, browserSessionPersistence, signInWithEmailAndPassword, signOut, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.0.1/firebase-auth.js";
     import { getStorage, ref as storageRef, uploadBytes, getDownloadURL } from "https://www.gstatic.com/firebasejs/11.0.1/firebase-storage.js";
     import {
       getFirestore, collection, doc, setDoc, updateDoc, deleteDoc,
@@ -497,26 +497,57 @@
       return "food";
     }
 
-    const CINEMATIC_FOOD_PHOTOS = {
-      pizza:    "https://images.unsplash.com/photo-1513104890138-7c749659a591?auto=format&fit=crop&w=900&q=80",
-      pasta:    "https://images.unsplash.com/photo-1621996346565-e3dbc646d9a9?auto=format&fit=crop&w=900&q=80",
-      burger:   "https://images.unsplash.com/photo-1568901346375-23c9450c58cd?auto=format&fit=crop&w=900&q=80",
-      bread:    "https://images.unsplash.com/photo-1619535860434-ba1d8fa12536?auto=format&fit=crop&w=900&q=80",
-      sandwich: "https://images.unsplash.com/photo-1528735602780-2552fd46c7af?auto=format&fit=crop&w=900&q=80",
-      noodles:  "https://images.unsplash.com/photo-1585032226651-759b368d7246?auto=format&fit=crop&w=900&q=80",
-      wok:      "https://images.unsplash.com/photo-1603133872878-684f208fb84b?auto=format&fit=crop&w=900&q=80",
-      roll:     "https://images.unsplash.com/photo-1626700051175-6818013e1d4f?auto=format&fit=crop&w=900&q=80",
-      fries:    "https://images.unsplash.com/photo-1573080496219-bb080dd4f877?auto=format&fit=crop&w=900&q=80",
-      shake:    "https://images.unsplash.com/photo-1572490122747-3968b75cc699?auto=format&fit=crop&w=900&q=80",
-      coffee:   "https://images.unsplash.com/photo-1461023058943-07fcbe16d735?auto=format&fit=crop&w=900&q=80",
-      cooler:   "https://images.unsplash.com/photo-1513558161293-cdaf765ed2fd?auto=format&fit=crop&w=900&q=80",
-      cake:     "https://images.unsplash.com/photo-1624353365286-3f8d62daad51?auto=format&fit=crop&w=900&q=80",
-      food:     "https://images.unsplash.com/photo-1546069901-ba9599a7e63c?auto=format&fit=crop&w=900&q=80"
+    const ITEM_UNIQUE_PHOTOS = {
+      "pizza-shawariya-special": "https://images.unsplash.com/photo-1565299624946-b28f40a0ae38?auto=format&fit=crop&w=900&q=80",
+      "pizza-tandoori-paneer":   "https://images.unsplash.com/photo-1590947132387-155cc02f3212?auto=format&fit=crop&w=900&q=80",
+      "pizza-farmhouse":         "https://images.unsplash.com/photo-1574071318508-1cdbab80d002?auto=format&fit=crop&w=900&q=80",
+      "pizza-margherita-corn":   "https://images.unsplash.com/photo-1513104890138-7c749659a591?auto=format&fit=crop&w=900&q=80",
+      "pasta-mix-sauce":         "https://images.unsplash.com/photo-1621996346565-e3dbc646d9a9?auto=format&fit=crop&w=900&q=80",
+      "pasta-white-red-sauce":   "https://images.unsplash.com/photo-1645112411341-6c4fd023714a?auto=format&fit=crop&w=900&q=80",
+      "burger-shawariya-special": "https://images.unsplash.com/photo-1550547660-d9450f859349?auto=format&fit=crop&w=900&q=80",
+      "burger-pizza":            "https://images.unsplash.com/photo-1586190848861-99aa4a171e90?auto=format&fit=crop&w=900&q=80",
+      "burger-paneer-cheese":    "https://images.unsplash.com/photo-1568901346375-23c9450c58cd?auto=format&fit=crop&w=900&q=80",
+      "burger-aloo-tikki":       "https://images.unsplash.com/photo-1594212699903-ec8a3eca50f5?auto=format&fit=crop&w=900&q=80",
+      "garlic-bread-tandoori":   "https://images.unsplash.com/photo-1619535860434-ba1d8fa12536?auto=format&fit=crop&w=900&q=80",
+      "sandwich-grilled-tandoori":"https://images.unsplash.com/photo-1528735602780-2552fd46c7af?auto=format&fit=crop&w=900&q=80",
+      "chowmein-shawariya-special":"https://images.unsplash.com/photo-1585032226651-759b368d7246?auto=format&fit=crop&w=900&q=80",
+      "chilli-paneer-dry":       "https://images.unsplash.com/photo-1603133872878-684f208fb84b?auto=format&fit=crop&w=900&q=80",
+      "chilli-potato":           "https://images.unsplash.com/photo-1534422298391-e4f8c172dddb?auto=format&fit=crop&w=900&q=80",
+      "roll-paneer-kurkure":     "https://images.unsplash.com/photo-1626700051175-6818013e1d4f?auto=format&fit=crop&w=900&q=80",
+      "maggi-tandoori-achari":   "https://images.unsplash.com/photo-1612929633738-8fe44f7ec841?auto=format&fit=crop&w=900&q=80",
+      "fries-peri-peri":         "https://images.unsplash.com/photo-1573080496219-bb080dd4f877?auto=format&fit=crop&w=900&q=80",
+      "shake-choco-frappe":      "https://images.unsplash.com/photo-1572490122747-3968b75cc699?auto=format&fit=crop&w=900&q=80",
+      "shake-oreo-frappe":       "https://images.unsplash.com/photo-1577805947697-89e18249d767?auto=format&fit=crop&w=900&q=80",
+      "cooler-cold-coffee-blue": "https://images.unsplash.com/photo-1513558161293-cdaf765ed2fd?auto=format&fit=crop&w=900&q=80",
+      "dessert-chocolava-cake":  "https://images.unsplash.com/photo-1624353365286-3f8d62daad51?auto=format&fit=crop&w=900&q=80"
     };
 
+    const EXTRA_UNIQUE_PHOTOS = [
+      "https://images.unsplash.com/photo-1509440159596-0249088772ff?auto=format&fit=crop&w=900&q=80",
+      "https://images.unsplash.com/photo-1555939594-58d7cb561ad1?auto=format&fit=crop&w=900&q=80",
+      "https://images.unsplash.com/photo-1565958011703-44f9829ba187?auto=format&fit=crop&w=900&q=80",
+      "https://images.unsplash.com/photo-1482049016688-2d3e1b311543?auto=format&fit=crop&w=900&q=80",
+      "https://images.unsplash.com/photo-1540189549336-e6e99c3679fe?auto=format&fit=crop&w=900&q=80",
+      "https://images.unsplash.com/photo-1504674900247-0877df9cc836?auto=format&fit=crop&w=900&q=80"
+    ];
+
+    function hashString(str) {
+      let h = 0;
+      for (let i = 0; i < str.length; i++) h = (h * 31 + str.charCodeAt(i)) >>> 0;
+      return h;
+    }
+
     function cinematicFoodUrl(item) {
-      const kind = detectFoodKind(item.title || item.name || "food");
-      return CINEMATIC_FOOD_PHOTOS[kind] || CINEMATIC_FOOD_PHOTOS.food;
+      if (item.id && ITEM_UNIQUE_PHOTOS[item.id]) return ITEM_UNIQUE_PHOTOS[item.id];
+      const title = String(item.title || item.name || "").toLowerCase();
+      if (title.includes("white") && title.includes("pasta")) return "https://images.unsplash.com/photo-1645112411341-6c4fd023714a?auto=format&fit=crop&w=900&q=80";
+      if (title.includes("red") && title.includes("pasta")) return "https://images.unsplash.com/photo-1621996346565-e3dbc646d9a9?auto=format&fit=crop&w=900&q=80";
+      if (title.includes("coffee")) return "https://images.unsplash.com/photo-1461023058943-07fcbe16d735?auto=format&fit=crop&w=900&q=80";
+      if (title.includes("oreo")) return "https://images.unsplash.com/photo-1577805947697-89e18249d767?auto=format&fit=crop&w=900&q=80";
+      if (title.includes("choco") && title.includes("shake")) return "https://images.unsplash.com/photo-1572490122747-3968b75cc699?auto=format&fit=crop&w=900&q=80";
+      if (title.includes("maggi")) return "https://images.unsplash.com/photo-1612929633738-8fe44f7ec841?auto=format&fit=crop&w=900&q=80";
+      const allUrls = [...Object.values(ITEM_UNIQUE_PHOTOS), ...EXTRA_UNIQUE_PHOTOS];
+      return allUrls[hashString(item.id || title) % allUrls.length];
     }
 
     function aiFoodArtworkSvg(item) {
@@ -629,7 +660,7 @@
                         <div class="card-price">₹${price}</div>
                       </div>
                       <div class="card-foot">
-                        <span class="status-note">${realImg ? "Cafe Photo" : "Cinematic Visual"}</span>
+                        <span class="status-note">${realImg ? "Cafe Photo" : "Unique Dish Photo"}</span>
                         <div class="qty">
                           <button type="button" data-act="dec" data-id="${escapeHtml(item.id)}">&minus;</button>
                           <span>${qty}</span>
@@ -861,26 +892,49 @@
       }).join("") : `<div class="status-note">Koi item nahi hai.</div>`;
     }
 
+    const ADMIN_IDLE_LIMIT_MS = 15 * 60 * 1000;
+    let adminIdleTimer = null;
+    function resetAdminIdleTimer() {
+      clearTimeout(adminIdleTimer);
+      if (!auth.currentUser) return;
+      adminIdleTimer = setTimeout(() => {
+        signOut(auth);
+        authMsg.textContent = "Session timeout (15 min). Dobara login karein.";
+      }, ADMIN_IDLE_LIMIT_MS);
+    }
+    ["click", "keydown", "pointerdown", "scroll"].forEach((evt) => {
+      window.addEventListener(evt, resetAdminIdleTimer, { passive: true });
+    });
+
     document.getElementById("loginBtn").addEventListener("click", async () => {
       authMsg.textContent = "Signing in...";
       try {
+        await setPersistence(auth, browserSessionPersistence);
         await signInWithEmailAndPassword(auth, emailInput.value.trim(), passInput.value);
+        passInput.value = "";
         authMsg.textContent = "";
+        resetAdminIdleTimer();
       } catch (err) {
         authMsg.textContent = err.message;
       }
     });
-    logoutBtn.addEventListener("click", () => signOut(auth));
+    logoutBtn.addEventListener("click", async () => {
+      clearTimeout(adminIdleTimer);
+      await signOut(auth);
+      backdrop.classList.remove("open");
+    });
 
     let unsubs = [];
     onAuthStateChanged(auth, (user) => {
       unsubs.forEach(u => u()); unsubs = [];
       if (!user) {
+        clearTimeout(adminIdleTimer);
         authView.classList.remove("hidden");
         dashView.classList.add("hidden");
         logoutBtn.classList.add("hidden");
         return;
       }
+      resetAdminIdleTimer();
       authView.classList.add("hidden");
       dashView.classList.remove("hidden");
       logoutBtn.classList.remove("hidden");
