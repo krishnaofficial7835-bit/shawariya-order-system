@@ -55,6 +55,7 @@
       transition: transform 0.16s ease, box-shadow 0.2s ease, opacity 0.2s ease;
     }
     button:active { transform: scale(0.96); }
+    button:disabled { opacity: 0.65; cursor: not-allowed; }
     .btn-forest {
       background: var(--forest); color: var(--cream);
       padding: 10px 16px; font-size: 0.88rem;
@@ -158,13 +159,8 @@
     .thumb-wrap {
       position: relative; aspect-ratio: 16 / 10; background: #e7dfd1; overflow: hidden;
     }
-    .thumb-wrap img { width: 100%; height: 100%; object-fit: cover; display: block; }
-    .thumb-placeholder {
-      width: 100%; height: 100%;
-      display: flex; align-items: center; justify-content: center;
-      background: linear-gradient(135deg, #244337, #3a6352);
-      color: #f4dfab; font-family: "Cormorant Garamond", serif; font-size: 1.5rem; font-weight: 700;
-    }
+    .thumb-wrap img { width: 100%; height: 100%; object-fit: cover; display: block; background: #e7dfd1; }
+    .thumb-wrap svg { width: 100%; height: 100%; display: block; }
     .card-body { padding: 14px 15px 15px; display: flex; flex-direction: column; flex: 1; justify-content: space-between; gap: 12px; }
     .card-title { font-size: 1.04rem; font-weight: 700; color: var(--ink); margin: 0; }
     .card-price { font-size: 1.08rem; font-weight: 700; color: var(--forest); margin-top: 4px; }
@@ -234,7 +230,6 @@
     .order-status-card { margin-top: 7px; font-size: .82rem; color: #f4dfab; line-height: 1.5; }
     .order-status-card .review-btn { margin: 6px 0 0 6px; padding: 6px 11px; font-size: .78rem; background: #f4dfab; color: #182e25; }
     .upload-hint { color: var(--muted); font-size: .78rem; }
-    .thumb-wrap img { background: #e7dfd1; }
   </style>
 </head>
 <body>
@@ -333,11 +328,11 @@
             <input id="newImage" type="url" placeholder="Image URL (optional)" style="flex:1; min-width:220px;" />
           </div>
           <div class="row" style="margin-bottom:10px;">
-            <label for="newImageFile" class="status-note">Or upload cafe photo:</label>
+            <label for="newImageFile" class="status-note">Or upload real cafe photo:</label>
             <input id="newImageFile" type="file" accept="image/*" />
             <button id="addMenuBtn" class="btn-forest" type="button">Add Item</button>
           </div>
-          <div class="upload-hint">Uploaded photos are saved in Firebase Storage. If no photo is supplied, a matching sample food photo is shown automatically.</div>
+          <div class="upload-hint">Real photo upload karoge toh wahi dikhegi; agar khali chhodoge toh automatic food illustration/photo dikhegi.</div>
           <div class="row" style="margin-top:12px; margin-bottom:10px;">
             <select id="photoTargetItem" style="flex:1; min-width:200px;"><option value="">Choose existing menu item for its real photo</option></select>
             <input id="existingPhotoFile" type="file" accept="image/*" />
@@ -419,16 +414,17 @@
     const tableId = (params.get("table") || params.get("t") || params.get("ref") || "").trim();
     let lastOrderId = localStorage.getItem("shawariya_last_order_id") || "";
     let stopOrderWatch = null;
+    let isPlacingOrder = false;
 
     const toast = document.getElementById("toast");
     const menuSections = document.getElementById("menuSections");
     const catBar = document.getElementById("catBar");
     const searchInput = document.getElementById("searchInput");
     const orderStatusBanner = document.getElementById("orderStatusBanner");
+    const placeOrderBtn = document.getElementById("placeOrderBtn");
 
     const cart = new Map();
     let firestoreMenu = [];
-    let firestoreReady = false;
     let activeCategory = "All";
 
     function escapeHtml(v) {
@@ -446,22 +442,67 @@
       } catch (_) { return ""; }
     }
 
-    function autoFoodImage(item) {
-      const title = String(item.title || item.name || "vegetarian food").toLowerCase();
-      const terms = [
-        [/pizza/, "pizza"], [/pasta/, "pasta"], [/burger/, "burger"], [/garlic bread/, "garlic-bread"],
-        [/sandwich/, "grilled-sandwich"], [/chowmein|noodles/, "noodles"], [/chilli paneer/, "chilli-paneer"],
-        [/chilli potato/, "chilli-potato"], [/roll/, "paneer-roll"], [/maggi/, "maggi"], [/fries/, "french-fries"],
-        [/frappe|shake|oreo/, "milkshake"], [/coffee/, "cold-coffee"], [/blue curacao|cooler/, "blue-drink"],
-        [/cake|chocolava/, "chocolate-lava-cake"]
-      ];
-      const match = terms.find(([re]) => re.test(title));
-      const tag = match ? match[1] : "indian-vegetarian-food";
-      const lock = String(item.id || title).split("").reduce((n, c) => (n * 31 + c.charCodeAt(0)) >>> 0, 7) % 1000;
-      return `https://loremflickr.com/640/400/${encodeURIComponent(tag)}?lock=${lock}`;
+    function detectFoodKind(title) {
+      const t = String(title || "").toLowerCase();
+      if (/pizza/.test(t)) return "pizza";
+      if (/pasta/.test(t)) return "pasta";
+      if (/burger/.test(t)) return "burger";
+      if (/garlic bread/.test(t)) return "bread";
+      if (/sandwich/.test(t)) return "sandwich";
+      if (/chowmein|noodles|maggi/.test(t)) return "noodles";
+      if (/chilli paneer|chilli potato/.test(t)) return "wok";
+      if (/roll/.test(t)) return "roll";
+      if (/fries/.test(t)) return "fries";
+      if (/frappe|shake|oreo/.test(t)) return "shake";
+      if (/coffee/.test(t)) return "coffee";
+      if (/blue curacao|cooler/.test(t)) return "cooler";
+      if (/cake|chocolava|dessert/.test(t)) return "cake";
+      return "food";
     }
 
-    function imageFor(item) { return safeImageUrl(item.image) || autoFoodImage(item); }
+    // Fast, reliable, zero-network-failure AI/vector food artwork (never blocked by CORS/hotlink)
+    function aiFoodArtworkSvg(item) {
+      const title = String(item.title || item.name || "Food");
+      const kind = detectFoodKind(title);
+      const palettes = {
+        pizza:    { bg: "#294738", accent: "#e5a93c", plate: "#f4d58d", dot: "#c93b2b" },
+        pasta:    { bg: "#254437", accent: "#f0c97a", plate: "#fbf5e6", dot: "#3a7d44" },
+        burger:   { bg: "#2d4b3c", accent: "#d98a2b", plate: "#f5d79b", dot: "#3b873e" },
+        bread:    { bg: "#244337", accent: "#e8be5a", plate: "#f7e3ad", dot: "#2d6a4f" },
+        sandwich: { bg: "#294738", accent: "#e0b24c", plate: "#f7ebd0", dot: "#2f7a44" },
+        noodles:  { bg: "#1f3d31", accent: "#e6a732", plate: "#fae29c", dot: "#b83b2a" },
+        wok:      { bg: "#234236", accent: "#d95338", plate: "#f2c38d", dot: "#40916c" },
+        roll:     { bg: "#28483a", accent: "#e3b654", plate: "#f5dfa6", dot: "#2b6cb0" },
+        fries:    { bg: "#264638", accent: "#f0b938", plate: "#c4382b", dot: "#f7d468" },
+        shake:    { bg: "#223f34", accent: "#8c583a", plate: "#f4e6d4", dot: "#d4a373" },
+        coffee:   { bg: "#1d382d", accent: "#7f5539", plate: "#ede0d4", dot: "#ddb892" },
+        cooler:   { bg: "#1f423a", accent: "#2b9eb3", plate: "#caf0f8", dot: "#90e0ef" },
+        cake:     { bg: "#273f35", accent: "#6b3e26", plate: "#c99d45", dot: "#f4dfab" },
+        food:     { bg: "#244337", accent: "#c99d45", plate: "#f4efe6", dot: "#36c275" }
+      };
+      const p = palettes[kind] || palettes.food;
+      const badge = kind.toUpperCase();
+      return `
+        <svg viewBox="0 0 640 400" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="${escapeHtml(title)}">
+          <defs>
+            <radialGradient id="g_${escapeHtml(item.id)}" cx="50%" cy="45%" r="60%">
+              <stop offset="0%" stop-color="${p.accent}" stop-opacity="0.38" />
+              <stop offset="100%" stop-color="${p.bg}" stop-opacity="1" />
+            </radialGradient>
+          </defs>
+          <rect width="640" height="400" fill="url(#g_${escapeHtml(item.id)})" />
+          <circle cx="320" cy="205" r="118" fill="${p.plate}" opacity="0.16" />
+          <circle cx="320" cy="205" r="92" fill="${p.plate}" opacity="0.92" />
+          <circle cx="320" cy="205" r="72" fill="${p.accent}" opacity="0.88" />
+          <circle cx="292" cy="184" r="11" fill="${p.dot}" />
+          <circle cx="344" cy="192" r="10" fill="${p.dot}" />
+          <circle cx="315" cy="232" r="12" fill="${p.dot}" />
+          <rect x="24" y="24" width="128" height="32" rx="16" fill="rgba(24,46,37,0.72)" stroke="rgba(244,223,171,0.5)" />
+          <text x="88" y="45" text-anchor="middle" fill="#f4dfab" font-family="Plus Jakarta Sans, sans-serif" font-size="13" font-weight="700" letter-spacing="1.5">AI ${badge}</text>
+          <text x="320" y="366" text-anchor="middle" fill="#fbf8f2" font-family="Cormorant Garamond, serif" font-size="28" font-weight="700">${escapeHtml(title.slice(0, 34))}</text>
+        </svg>
+      `;
+    }
 
     function beep() {
       try {
@@ -476,8 +517,6 @@
     }
 
     function getEffectiveMenu() {
-      // Keep the built-in menu available even when Firestore is empty or
-      // temporarily unavailable. Firestore documents override presets by ID.
       const byId = new Map();
       DEFAULT_MENU.forEach(item => byId.set(item.id, { ...item, isDefault: true }));
       firestoreMenu.forEach(item => {
@@ -551,13 +590,13 @@
                 const title = String(item.title || item.name || "Item");
                 const price = Number(item.price) || 0;
                 const qty = cart.get(item.id)?.qty || 0;
-                const img = imageFor(item);
+                const realImg = safeImageUrl(item.image);
                 return `
                   <article class="card">
                     <div class="thumb-wrap">
-                      ${img
-                        ? `<img src="${escapeHtml(img)}" alt="${escapeHtml(title)}" loading="lazy" onerror="this.onerror=null;this.parentElement.innerHTML='<div class=&quot;thumb-placeholder&quot;>${escapeHtml(title.slice(0, 2).toUpperCase())}</div>'" />`
-                        : `<div class="thumb-placeholder">${escapeHtml(title.slice(0, 2).toUpperCase())}</div>`}
+                      ${realImg
+                        ? `<img src="${escapeHtml(realImg)}" alt="${escapeHtml(title)}" loading="lazy" data-fallback-id="${escapeHtml(item.id)}" />`
+                        : aiFoodArtworkSvg(item)}
                     </div>
                     <div class="card-body">
                       <div>
@@ -565,7 +604,7 @@
                         <div class="card-price">₹${price}</div>
                       </div>
                       <div class="card-foot">
-                        <span class="status-note">Fresh</span>
+                        <span class="status-note">${realImg ? "Real Photo" : "AI Food Visual"}</span>
                         <div class="qty">
                           <button type="button" data-act="dec" data-id="${escapeHtml(item.id)}">&minus;</button>
                           <span>${qty}</span>
@@ -579,6 +618,14 @@
             </div>
           </section>
         `).join("");
+
+      menuSections.querySelectorAll("img[data-fallback-id]").forEach(img => {
+        img.addEventListener("error", () => {
+          const item = allMenu.find(m => m.id === img.dataset.fallbackId) || { id: img.dataset.fallbackId, title: img.alt };
+          const wrap = img.parentElement;
+          if (wrap) wrap.innerHTML = aiFoodArtworkSvg(item);
+        }, { once: true });
+      });
     }
 
     catBar.addEventListener("click", (e) => {
@@ -609,19 +656,18 @@
     renderCart();
 
     onSnapshot(collection(db, "menu"), (snap) => {
-      firestoreReady = true;
       firestoreMenu = snap.docs.map(d => ({ id: d.id, ...d.data() }));
-      const okIds = new Set(firestoreMenu.filter(m => m.inStock !== false).map(m => m.id));
-      [...cart.keys()].forEach(id => { if (!okIds.has(id)) cart.delete(id); });
+      const okIds = new Set(firestoreMenu.filter(m => m.inStock !== false && m.deleted !== true).map(m => m.id));
+      [...cart.keys()].forEach(id => {
+        const docItem = firestoreMenu.find(m => m.id === id);
+        if (docItem && !okIds.has(id)) cart.delete(id);
+      });
       renderMenu();
       renderCart();
       if (auth.currentUser) renderAdminMenu();
     }, (err) => {
-      // Keep preset items visible and show the actual Firestore read error.
-      firestoreReady = false;
       renderMenu();
       toast.textContent = `Firebase menu load error: ${err.code || err.message || "Unknown error"}`;
-      console.error("Firestore menu listener failed:", err);
     });
 
     function watchCustomerOrder(orderId) {
@@ -660,16 +706,32 @@
       }
     });
 
-    document.getElementById("placeOrderBtn").addEventListener("click", async () => {
+    placeOrderBtn.addEventListener("click", async () => {
+      if (isPlacingOrder) return;
       if (!cart.size) {
         toast.textContent = "Pehle categories se items add karein.";
         return;
       }
+      isPlacingOrder = true;
+      placeOrderBtn.disabled = true;
+      const prevBtnText = placeOrderBtn.textContent;
+      placeOrderBtn.textContent = "Sending...";
+
       const items = [...cart.values()];
       const total = items.reduce((s, i) => s + i.price * i.qty, 0);
       const paymentMode = document.getElementById("payMode").value;
+      const orderId = `ord_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+
+      // Optimistic instant feedback so customer never double/triple clicks
+      cart.clear();
+      renderMenu();
+      renderCart();
+      localStorage.setItem("shawariya_last_order_id", orderId);
+      lastOrderId = orderId;
+      orderStatusBanner.innerHTML = "<div>⏳ Order bheja ja raha hai...</div>";
+      toast.textContent = `Order submit ho gaya (₹${total}, ${paymentMode}).`;
+
       try {
-        const orderId = `ord_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
         await setDoc(doc(db, "orders", orderId), {
           table: tableId || "Direct",
           items,
@@ -679,15 +741,13 @@
           createdAtMs: Date.now(),
           createdAt: serverTimestamp()
         });
-        localStorage.setItem("shawariya_last_order_id", orderId);
-        lastOrderId = orderId;
         watchCustomerOrder(orderId);
-        cart.clear();
-        renderMenu();
-        renderCart();
-        toast.textContent = `Order bhej diya gaya (₹${total}, ${paymentMode}). Admin confirmation ka wait karein.`;
       } catch (err) {
-        toast.textContent = err.message;
+        toast.textContent = `Order sync error: ${err.message}`;
+      } finally {
+        isPlacingOrder = false;
+        placeOrderBtn.disabled = false;
+        placeOrderBtn.textContent = prevBtnText;
       }
     });
 
