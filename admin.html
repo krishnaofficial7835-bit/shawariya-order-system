@@ -1,0 +1,239 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Cafe POS — Admin Dashboard</title>
+  <style>
+    :root {
+      --espresso: #1c120d;
+      --espresso-soft: #2d1e17;
+      --gold: #d4af37;
+      --cream: #f7f1e5;
+      --muted: #b8a997;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; font-family: system-ui, -apple-system, sans-serif;
+      background: var(--espresso); color: var(--cream); padding: 16px;
+    }
+    .wrap { max-width: 960px; margin: 0 auto; }
+    h1, h2 { color: var(--gold); margin: 0 0 12px; }
+    .box {
+      background: var(--espresso-soft);
+      border: 1px solid rgba(212, 175, 55, 0.3);
+      border-radius: 14px; padding: 16px; margin-bottom: 16px;
+    }
+    input, button {
+      padding: 10px 12px; border-radius: 8px; font-size: 0.92rem;
+    }
+    input {
+      background: var(--espresso); color: var(--cream);
+      border: 1px solid rgba(212, 175, 55, 0.4);
+    }
+    button { cursor: pointer; border: none; font-weight: 600; }
+    .btn-gold { background: var(--gold); color: var(--espresso); }
+    .btn-outline { background: transparent; color: var(--gold); border: 1px solid var(--gold); }
+    .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+    .item-card {
+      border-top: 1px solid rgba(212, 175, 55, 0.2);
+      padding: 12px 0; display: flex; justify-content: space-between; align-items: center; gap: 10px;
+    }
+    .hidden { display: none; }
+    .badge { color: var(--gold); font-weight: 700; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="row" style="justify-content:space-between; margin-bottom:14px;">
+      <h1>CAFE POS ADMIN</h1>
+      <button id="logoutBtn" class="btn-outline hidden" type="button">Logout</button>
+    </div>
+
+    <div id="loginBox" class="box">
+      <h2>Owner Login</h2>
+      <div class="row">
+        <input id="emailInput" type="email" placeholder="Admin Gmail" required />
+        <input id="passwordInput" type="password" placeholder="Password" required />
+        <button id="loginBtn" class="btn-gold" type="button">Login</button>
+      </div>
+      <div id="loginMsg" style="color:var(--gold); margin-top:10px;"></div>
+    </div>
+
+    <div id="dashBox" class="hidden">
+      <div class="box">
+        <h2>Waiter Alerts</h2>
+        <div id="alertsList">No active waiter calls.</div>
+      </div>
+
+      <div class="box">
+        <h2>Live Orders</h2>
+        <div id="ordersList">No orders yet.</div>
+      </div>
+
+      <div class="box">
+        <h2>Add Menu Item</h2>
+        <div class="row">
+          <input id="itemName" type="text" placeholder="Item Name (e.g. Cappuccino)" />
+          <input id="itemPrice" type="number" placeholder="Price (₹)" min="1" />
+          <button id="addItemBtn" class="btn-gold" type="button">Add Item</button>
+        </div>
+        <div id="menuAdminList" style="margin-top:12px;"></div>
+      </div>
+    </div>
+  </div>
+
+  <script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/11.0.1/firebase-app.js";
+    import {
+      getAuth, signInWithEmailAndPassword, signOut, onAuthStateChanged
+    } from "https://www.gstatic.com/firebasejs/11.0.1/firebase-auth.js";
+    import {
+      getFirestore, collection, addDoc, updateDoc, deleteDoc, doc,
+      onSnapshot, query, orderBy, serverTimestamp
+    } from "https://www.gstatic.com/firebasejs/11.0.1/firebase-firestore.js";
+
+    const firebaseConfig = {
+      apiKey: "AIzaSyDlEkQ0_nGlBw9PPdu2YijDsXQEbeX4sVg",
+      authDomain: "cafe-pos-96184.firebaseapp.com",
+      projectId: "cafe-pos-96184",
+      storageBucket: "cafe-pos-96184.firebasestorage.app",
+      messagingSenderId: "478563643863",
+      appId: "1:478563643863:web:671c75ab54e226020c5b92",
+      measurementId: "G-0VCTQSJPC4"
+    };
+
+    const app = initializeApp(firebaseConfig);
+    const auth = getAuth(app);
+    const db = getFirestore(app);
+
+    const loginBox = document.getElementById("loginBox");
+    const dashBox = document.getElementById("dashBox");
+    const logoutBtn = document.getElementById("logoutBtn");
+    const loginMsg = document.getElementById("loginMsg");
+
+    function playBeep() {
+      try {
+        const ctx = new (window.AudioContext || window.webkitAudioContext)();
+        const osc = ctx.createOscillator();
+        osc.type = "sine";
+        osc.frequency.value = 880;
+        osc.connect(ctx.destination);
+        osc.start();
+        setTimeout(() => { osc.stop(); ctx.close(); }, 220);
+      } catch (_) {}
+    }
+
+    let unsubs = [];
+    function clearSubs() { unsubs.forEach(u => u()); unsubs = []; }
+
+    document.getElementById("loginBtn").addEventListener("click", async () => {
+      loginMsg.textContent = "Signing in...";
+      try {
+        await signInWithEmailAndPassword(
+          auth,
+          document.getElementById("emailInput").value.trim(),
+          document.getElementById("passwordInput").value
+        );
+        loginMsg.textContent = "";
+      } catch (err) {
+        loginMsg.textContent = err.message;
+      }
+    });
+
+    logoutBtn.addEventListener("click", () => signOut(auth));
+
+    onAuthStateChanged(auth, (user) => {
+      clearSubs();
+      if (!user) {
+        loginBox.classList.remove("hidden");
+        dashBox.classList.add("hidden");
+        logoutBtn.classList.add("hidden");
+        return;
+      }
+      loginBox.classList.add("hidden");
+      dashBox.classList.remove("hidden");
+      logoutBtn.classList.remove("hidden");
+
+      let firstOrders = true, firstCalls = true;
+
+      unsubs.push(onSnapshot(query(collection(db, "waiter_calls"), orderBy("createdAt", "desc")), (snap) => {
+        if (!firstCalls && snap.docChanges().some(c => c.type === "added")) playBeep();
+        firstCalls = false;
+        const el = document.getElementById("alertsList");
+        const active = snap.docs.filter(d => d.data().status === "pending");
+        if (!active.length) { el.textContent = "No active waiter calls."; return; }
+        el.innerHTML = active.map(d => `
+          <div class="item-card">
+            <div><span class="badge">Table ${d.data().table}</span> — Waiter requested</div>
+            <button class="btn-outline" data-resolve-call="${d.id}">Done</button>
+          </div>
+        `).join("");
+      }));
+
+      unsubs.push(onSnapshot(query(collection(db, "orders"), orderBy("createdAt", "desc")), (snap) => {
+        if (!firstOrders && snap.docChanges().some(c => c.type === "added")) playBeep();
+        firstOrders = false;
+        const el = document.getElementById("ordersList");
+        if (!snap.docs.length) { el.textContent = "No orders yet."; return; }
+        el.innerHTML = snap.docs.map(d => {
+          const o = d.data();
+          const itemsText = (o.items || []).map(i => `${i.name} x${i.qty}`).join(", ");
+          return `
+            <div class="item-card">
+              <div>
+                <div><span class="badge">Table ${o.table}</span> • ₹${o.total} • ${o.paymentMode} • <strong>${o.status}</strong></div>
+                <div style="font-size:0.88rem; color:var(--muted);">${itemsText}</div>
+              </div>
+              <div class="row">
+                <button class="btn-outline" data-paid="${d.id}">Mark Paid</button>
+                <button class="btn-outline" data-del-order="${d.id}">Delete</button>
+              </div>
+            </div>
+          `;
+        }).join("");
+      }));
+
+      unsubs.push(onSnapshot(query(collection(db, "menu"), orderBy("name")), (snap) => {
+        const el = document.getElementById("menuAdminList");
+        if (!snap.docs.length) { el.textContent = "No items yet."; return; }
+        el.innerHTML = snap.docs.map(d => {
+          const m = d.data();
+          const on = m.inStock !== false;
+          return `
+            <div class="item-card">
+              <div><strong>${m.name}</strong> — ₹${m.price} (${on ? "ON" : "OFF"})</div>
+              <div class="row">
+                <button class="btn-outline" data-toggle-stock="${d.id}" data-stock="${on}">Toggle Stock</button>
+                <button class="btn-outline" data-del-menu="${d.id}">Delete</button>
+              </div>
+            </div>
+          `;
+        }).join("");
+      }));
+    });
+
+    document.getElementById("addItemBtn").addEventListener("click", async () => {
+      const name = document.getElementById("itemName").value.trim();
+      const price = Number(document.getElementById("itemPrice").value);
+      if (!name || !price) return;
+      await addDoc(collection(db, "menu"), { name, price, inStock: true, createdAt: serverTimestamp() });
+      document.getElementById("itemName").value = "";
+      document.getElementById("itemPrice").value = "";
+    });
+
+    dashBox.addEventListener("click", async (e) => {
+      const b = e.target.closest("button");
+      if (!b) return;
+      if (b.dataset.resolveCall) await updateDoc(doc(db, "waiter_calls", b.dataset.resolveCall), { status: "resolved" });
+      if (b.dataset.paid) await updateDoc(doc(db, "orders", b.dataset.paid), { status: "paid" });
+      if (b.dataset.delOrder) await deleteDoc(doc(db, "orders", b.dataset.delOrder));
+      if (b.dataset.toggleStock) {
+        const current = b.dataset.stock === "true";
+        await updateDoc(doc(db, "menu", b.dataset.toggleStock), { inStock: !current });
+      }
+      if (b.dataset.delMenu) await deleteDoc(doc(db, "menu", b.dataset.delMenu));
+    });
+  </script>
+</body>
+</html>
