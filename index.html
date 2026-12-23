@@ -231,6 +231,10 @@
     .link-box { font-size: 0.78rem; color: var(--muted); word-break: break-all; margin-top: 3px; }
     .mini-img { width: 46px; height: 46px; border-radius: 10px; object-fit: cover; border: 1px solid var(--line); }
     .hidden { display: none; }
+    .order-status-card { margin-top: 7px; font-size: .82rem; color: #f4dfab; line-height: 1.5; }
+    .order-status-card .review-btn { margin: 6px 0 0 6px; padding: 6px 11px; font-size: .78rem; background: #f4dfab; color: #182e25; }
+    .upload-hint { color: var(--muted); font-size: .78rem; }
+    .thumb-wrap img { background: #e7dfd1; }
   </style>
 </head>
 <body>
@@ -270,7 +274,7 @@
     <div class="dock-inner">
       <div>
         <span id="cartCount">0</span> items &nbsp;&bull;&nbsp; Total: <span id="cartTotal" class="dock-total">&#8377;0</span>
-        <div id="orderStatusBanner" class="status-note" style="color:#e6c67d;"></div>
+        <div id="orderStatusBanner" class="order-status-card" aria-live="polite"></div>
       </div>
       <div class="row">
         <select id="payMode">
@@ -325,9 +329,19 @@
               <option value="Shakes, Coolers & Dessert">Shakes, Coolers &amp; Dessert</option>
             </select>
           </div>
+          <div class="row" style="margin-bottom:6px;">
+            <input id="newImage" type="url" placeholder="Image URL (optional)" style="flex:1; min-width:220px;" />
+          </div>
           <div class="row" style="margin-bottom:10px;">
-            <input id="newImage" type="url" placeholder="Image URL (https://... optional)" style="flex:1; min-width:220px;" />
+            <label for="newImageFile" class="status-note">Or upload cafe photo:</label>
+            <input id="newImageFile" type="file" accept="image/*" />
             <button id="addMenuBtn" class="btn-forest" type="button">Add Item</button>
+          </div>
+          <div class="upload-hint">Uploaded photos are saved in Firebase Storage. If no photo is supplied, a matching sample food photo is shown automatically.</div>
+          <div class="row" style="margin-top:12px; margin-bottom:10px;">
+            <select id="photoTargetItem" style="flex:1; min-width:200px;"><option value="">Choose existing menu item for its real photo</option></select>
+            <input id="existingPhotoFile" type="file" accept="image/*" />
+            <button id="uploadExistingPhotoBtn" class="btn-outline" type="button">Upload Photo</button>
           </div>
           <div id="adminMsg" class="toast" style="padding:0 0 8px;"></div>
           <div id="menuAdminBox"></div>
@@ -348,6 +362,7 @@
   <script type="module">
     import { initializeApp } from "https://www.gstatic.com/firebasejs/11.0.1/firebase-app.js";
     import { getAuth, signInWithEmailAndPassword, signOut, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.0.1/firebase-auth.js";
+    import { getStorage, ref as storageRef, uploadBytes, getDownloadURL } from "https://www.gstatic.com/firebasejs/11.0.1/firebase-storage.js";
     import {
       getFirestore, collection, doc, setDoc, updateDoc, deleteDoc,
       onSnapshot, serverTimestamp
@@ -366,6 +381,7 @@
     const app = initializeApp(firebaseConfig);
     const auth = getAuth(app);
     const db = getFirestore(app);
+    const storage = getStorage(app);
 
     const DEFAULT_MENU = [
       { id: "pizza-shawariya-special", title: "Shawariya Special Pizza", price: 389, category: "Signature Pizzas & Pastas", image: "", inStock: true },
@@ -401,7 +417,8 @@
 
     const params = new URLSearchParams(location.search);
     const tableId = (params.get("table") || params.get("t") || params.get("ref") || "").trim();
-    const lastOrderId = localStorage.getItem("shawariya_last_order_id") || "";
+    let lastOrderId = localStorage.getItem("shawariya_last_order_id") || "";
+    let stopOrderWatch = null;
 
     const toast = document.getElementById("toast");
     const menuSections = document.getElementById("menuSections");
@@ -426,10 +443,25 @@
       try {
         const u = new URL(raw);
         return (u.protocol === "https:" || u.protocol === "http:") ? u.href : "";
-      } catch (_) {
-        return "";
-      }
+      } catch (_) { return ""; }
     }
+
+    function autoFoodImage(item) {
+      const title = String(item.title || item.name || "vegetarian food").toLowerCase();
+      const terms = [
+        [/pizza/, "pizza"], [/pasta/, "pasta"], [/burger/, "burger"], [/garlic bread/, "garlic-bread"],
+        [/sandwich/, "grilled-sandwich"], [/chowmein|noodles/, "noodles"], [/chilli paneer/, "chilli-paneer"],
+        [/chilli potato/, "chilli-potato"], [/roll/, "paneer-roll"], [/maggi/, "maggi"], [/fries/, "french-fries"],
+        [/frappe|shake|oreo/, "milkshake"], [/coffee/, "cold-coffee"], [/blue curacao|cooler/, "blue-drink"],
+        [/cake|chocolava/, "chocolate-lava-cake"]
+      ];
+      const match = terms.find(([re]) => re.test(title));
+      const tag = match ? match[1] : "indian-vegetarian-food";
+      const lock = String(item.id || title).split("").reduce((n, c) => (n * 31 + c.charCodeAt(0)) >>> 0, 7) % 1000;
+      return `https://loremflickr.com/640/400/${encodeURIComponent(tag)}?lock=${lock}`;
+    }
+
+    function imageFor(item) { return safeImageUrl(item.image) || autoFoodImage(item); }
 
     function beep() {
       try {
@@ -519,12 +551,12 @@
                 const title = String(item.title || item.name || "Item");
                 const price = Number(item.price) || 0;
                 const qty = cart.get(item.id)?.qty || 0;
-                const img = safeImageUrl(item.image);
+                const img = imageFor(item);
                 return `
                   <article class="card">
                     <div class="thumb-wrap">
                       ${img
-                        ? `<img src="${escapeHtml(img)}" alt="${escapeHtml(title)}" loading="lazy" />`
+                        ? `<img src="${escapeHtml(img)}" alt="${escapeHtml(title)}" loading="lazy" onerror="this.onerror=null;this.parentElement.innerHTML='<div class=&quot;thumb-placeholder&quot;>${escapeHtml(title.slice(0, 2).toUpperCase())}</div>'" />`
                         : `<div class="thumb-placeholder">${escapeHtml(title.slice(0, 2).toUpperCase())}</div>`}
                     </div>
                     <div class="card-body">
@@ -592,13 +624,26 @@
       console.error("Firestore menu listener failed:", err);
     });
 
-    if (lastOrderId) {
-      onSnapshot(doc(db, "orders", lastOrderId), (snap) => {
-        if (!snap.exists()) return;
-        const st = snap.data().status || "pending";
-        orderStatusBanner.textContent = `Last Order Status: ${st.toUpperCase()}`;
-      });
+    function watchCustomerOrder(orderId) {
+      if (stopOrderWatch) stopOrderWatch();
+      if (!orderId) { orderStatusBanner.innerHTML = ""; return; }
+      stopOrderWatch = onSnapshot(doc(db, "orders", orderId), (snap) => {
+        if (!snap.exists()) { orderStatusBanner.textContent = "Order status unavailable."; return; }
+        const order = snap.data();
+        const st = order.status || "pending";
+        const labels = {
+          pending: "⏳ Order received — cafe confirmation ka wait ho raha hai.",
+          confirmed: "✅ Order confirmed! Aapka order taiyaar ho raha hai.",
+          unavailable: "Order unavailable. Please cafe staff se baat karein.",
+          paid: "✅ Payment marked as paid. Thank you for visiting!"
+        };
+        orderStatusBanner.innerHTML = `<div>${labels[st] || `Order status: ${escapeHtml(st)}`}</div>${st === "paid" ? `<button class="review-btn" type="button" id="reviewFeedbackBtn">Review / Feedback</button>` : ""}`;
+      }, (err) => { orderStatusBanner.textContent = `Order status error: ${err.message}`; });
     }
+    watchCustomerOrder(lastOrderId);
+    orderStatusBanner.addEventListener("click", (e) => {
+      if (e.target.closest("#reviewFeedbackBtn")) window.location.href = "https://shree-shawariya-cafereview.vercel.app";
+    });
 
     document.getElementById("callWaiterBtn").addEventListener("click", async () => {
       try {
@@ -635,6 +680,8 @@
           createdAt: serverTimestamp()
         });
         localStorage.setItem("shawariya_last_order_id", orderId);
+        lastOrderId = orderId;
+        watchCustomerOrder(orderId);
         cart.clear();
         renderMenu();
         renderCart();
@@ -666,6 +713,9 @@
     const newPrice = document.getElementById("newPrice");
     const newCategory = document.getElementById("newCategory");
     const newImage = document.getElementById("newImage");
+    const newImageFile = document.getElementById("newImageFile");
+    const photoTargetItem = document.getElementById("photoTargetItem");
+    const existingPhotoFile = document.getElementById("existingPhotoFile");
 
     function renderTableLinks() {
       const count = Math.min(50, Math.max(1, Number(tableCountInput.value) || 10));
@@ -688,6 +738,7 @@
 
     function renderAdminMenu() {
       const list = getEffectiveMenu();
+      photoTargetItem.innerHTML = `<option value="">Choose existing menu item for its real photo</option>` + list.map(m => `<option value="${escapeHtml(m.id)}">${escapeHtml(m.title || m.name || "Item")}</option>`).join("");
       menuAdminBox.innerHTML = list.length ? list.map(m => {
         const title = String(m.title || m.name || "Item");
         const price = Number(m.price) || 0;
@@ -791,11 +842,33 @@
       }));
     });
 
+    document.getElementById("uploadExistingPhotoBtn").addEventListener("click", async () => {
+      const itemId = photoTargetItem.value;
+      const file = existingPhotoFile.files && existingPhotoFile.files[0];
+      const item = getEffectiveMenu().find(m => m.id === itemId);
+      if (!item || !file) { adminMsg.textContent = "Menu item aur photo dono select karein."; return; }
+      if (!file.type.startsWith("image/")) { adminMsg.textContent = "Please select an image file."; return; }
+      try {
+        adminMsg.textContent = "Photo upload ho rahi hai...";
+        const photoRef = storageRef(storage, `menu-images/${itemId}/${Date.now()}_${file.name.replace(/[^a-zA-Z0-9._-]/g, "_")}`);
+        await uploadBytes(photoRef, file);
+        const image = await getDownloadURL(photoRef);
+        await setDoc(doc(db, "menu", itemId), {
+          title: item.title || item.name || "Item", price: Number(item.price) || 0,
+          category: item.category || "Specials", image, inStock: item.inStock !== false,
+          createdAtMs: item.createdAtMs || Date.now()
+        }, { merge: true });
+        existingPhotoFile.value = "";
+        adminMsg.textContent = "Original food photo save ho gayi.";
+      } catch (err) { adminMsg.textContent = `Photo upload failed: ${err.message}`; }
+    });
+
     document.getElementById("addMenuBtn").addEventListener("click", async () => {
       const title = newTitle.value.trim();
       const price = Number(newPrice.value);
       const category = newCategory.value;
-      const image = safeImageUrl(newImage.value);
+      let image = safeImageUrl(newImage.value);
+      const file = newImageFile.files && newImageFile.files[0];
       if (!title || !Number.isFinite(price) || price <= 0) {
         adminMsg.textContent = "Title aur valid price daalo.";
         return;
@@ -803,11 +876,17 @@
       try {
         adminMsg.textContent = "Saving...";
         const id = `item_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+        if (file) {
+          if (!file.type.startsWith("image/")) throw new Error("Please select an image file.");
+          const photoRef = storageRef(storage, `menu-images/${id}/${file.name.replace(/[^a-zA-Z0-9._-]/g, "_")}`);
+          await uploadBytes(photoRef, file);
+          image = await getDownloadURL(photoRef);
+        }
         await setDoc(doc(db, "menu", id), {
           title, price, category, image, inStock: true,
           createdAtMs: Date.now(), createdAt: serverTimestamp()
         });
-        newTitle.value = ""; newPrice.value = ""; newImage.value = "";
+        newTitle.value = ""; newPrice.value = ""; newImage.value = ""; newImageFile.value = "";
         adminMsg.textContent = "Item add ho gaya.";
       } catch (err) {
         adminMsg.textContent = err.message;
